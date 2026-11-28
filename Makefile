@@ -372,6 +372,8 @@ cpu-feature-state-test: build/v86-debug.wasm
 	node tests/api/cpu-feature-state.js
 
 api-tests: build/v86-debug.wasm worker-url-test disk-adapter-test stop-test trap-flag-test cpu-feature-state-test
+	node tests/api/apic-mmio.js
+	node tests/api/acpi-shutdown.js
 	./tests/api/clean-shutdown.js
 	./tests/api/state.js
 	./tests/api/reset.js

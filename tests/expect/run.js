@@ -66,6 +66,11 @@ function normalise_wast(wast)
             {
                 return match;
             }
+        }).replace(/(\(i32\.(?:load|store)\s+\(i32\.const )(\d+)(\))/g, function(match, prefix, address, suffix)
+        {
+            // Absolute pointers to Rust globals vary with the WASM build layout,
+            // just like the memory instruction offsets normalised above.
+            return Number(address) >= MIN_MEMORY_OFFSET ? prefix + "{normalised output}" + suffix : match;
         }).replace(/memory \$[\w\.]+ \d+/g, "memory {normalised output}");
 }
 

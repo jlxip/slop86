@@ -341,6 +341,7 @@ pub struct JitContext<'a> {
     pub builder: &'a mut WasmBuilder,
     pub register_locals: &'a mut Vec<WasmLocal>,
     pub start_of_current_instruction: u32,
+    pub mmio_write_possible: bool,
     pub exit_with_fault_label: Label,
     pub exit_label: Label,
     pub current_instruction: Instruction,
@@ -1259,6 +1260,7 @@ fn jit_generate_module(
         builder,
         register_locals: &mut register_locals,
         start_of_current_instruction: 0,
+        mmio_write_possible: false,
         exit_with_fault_label,
         exit_label,
         current_instruction: Instruction::Other,
@@ -2097,6 +2099,7 @@ fn jit_generate_basic_block(ctx: &mut JitContext, block: &BasicBlock) {
     ctx.current_instruction = Instruction::Other;
     ctx.previous_instruction = Instruction::Other;
 
+    let mut completed_instructions = 0;
     loop {
         let mut instruction = 0;
         if cfg!(feature = "profiler") {
@@ -2121,10 +2124,39 @@ fn jit_generate_basic_block(ctx: &mut JitContext, block: &BasicBlock) {
         let wasm_length_before = ctx.builder.instruction_body_length();
 
         ctx.start_of_current_instruction = ctx.cpu.eip;
+        ctx.mmio_write_possible = false;
         let start_eip = ctx.cpu.eip;
         let mut instruction_flags = 0;
         jit_instructions::jit_instruction(ctx, &mut instruction_flags);
         let end_eip = ctx.cpu.eip;
+        completed_instructions += 1;
+
+        if ctx.mmio_write_possible {
+            // A memory-mapped APIC write may unblock a queued interrupt. The
+            // slow path only sets a flag; the interrupt runs at this instruction
+            // boundary with a complete CPU context, including JIT registers.
+            ctx.builder
+                .load_fixed_i32(&raw mut memory::MMIO_IRQ_CHECKPOINT as u32);
+            ctx.builder.if_void();
+            ctx.builder
+                .const_i32(&raw mut memory::MMIO_IRQ_CHECKPOINT as u32 as i32);
+            ctx.builder.const_i32(0);
+            ctx.builder.store_aligned_i32(0);
+            codegen::gen_set_eip_to_after_current_instruction(ctx);
+            codegen::gen_debug_track_jit_exit(ctx.builder, start_eip);
+            codegen::gen_move_registers_from_locals_to_memory(ctx);
+            codegen::gen_fn0_const(ctx.builder, "handle_irqs");
+            let remaining = block.number_of_instructions - completed_instructions;
+            if remaining != 0 {
+                ctx.builder.get_local(&ctx.instruction_counter);
+                ctx.builder.const_i32(remaining as i32);
+                ctx.builder.sub_i32();
+                ctx.builder.set_local(&ctx.instruction_counter);
+            }
+            codegen::gen_update_instruction_counter(ctx);
+            ctx.builder.return_();
+            ctx.builder.block_end();
+        }
 
         let instruction_length = end_eip - start_eip;
         let was_block_boundary = instruction_flags & JIT_INSTR_BLOCK_BOUNDARY_FLAG != 0;

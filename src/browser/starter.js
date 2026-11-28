@@ -193,6 +193,11 @@ V86.prototype.continue_init = async function(emulator, options)
         this.screen_adapter.continue();
     }, this);
 
+    this.bus.register("cpu-shutdown", function()
+    {
+        this.v86.stop();
+    }, this);
+
     var settings = {};
 
     const boot_order =

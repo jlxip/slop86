@@ -3391,6 +3391,10 @@ unsafe fn jit_run_interpreted(mut phys_addr: u32) {
         let single_step = *flags & FLAG_TRAP != 0;
         run_instruction_with_trap(opcode | (*is_32 as i32) << 8);
         dbg_assert!(*prefixes == 0);
+        if memory::MMIO_IRQ_CHECKPOINT != 0 {
+            memory::MMIO_IRQ_CHECKPOINT = 0;
+            handle_irqs();
+        }
 
         if single_step || *flags & FLAG_TRAP != 0 || jit_block_boundary
             || Page::page_of(start_eip as u32) != Page::page_of(*instruction_pointer as u32)
@@ -3448,6 +3452,10 @@ pub unsafe fn segment_prefix_op(seg: i32) {
 #[no_mangle]
 pub unsafe fn main_loop() -> f64 {
     profiler::stat_increment(stat::MAIN_LOOP);
+
+    // Host-side APIC setup may write MMIO between runs. Only guest instructions
+    // need an instruction-boundary checkpoint; the normal loop checks host IRQs.
+    memory::MMIO_IRQ_CHECKPOINT = 0;
 
     let start = js::microtick();
 
@@ -4822,6 +4830,8 @@ pub unsafe fn reset_cpu() {
 
     *pat = 0x0007_0406_0007_0406;
     *efer = 0;
+    // The local APIC is enabled in hardware at reset on an ACPI machine.
+    *apic_enabled = *acpi_enabled;
 
     set_tsc(0, 0);
 

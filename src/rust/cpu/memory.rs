@@ -14,7 +14,7 @@ mod ext {
 
 use crate::cpu::apic;
 use crate::cpu::cpu::{
-    handle_irqs, reg128, APIC_MEM_ADDRESS, APIC_MEM_SIZE, IOAPIC_MEM_ADDRESS, IOAPIC_MEM_SIZE,
+    reg128, APIC_MEM_ADDRESS, APIC_MEM_SIZE, IOAPIC_MEM_ADDRESS, IOAPIC_MEM_SIZE,
 };
 use crate::cpu::global_pointers::memory_size;
 use crate::cpu::ioapic;
@@ -310,6 +310,10 @@ pub unsafe fn mmap_write16(addr: u32, value: i32) {
         ext::mmap_write16(addr, value)
     }
 }
+// An APIC/IOAPIC write can make an interrupt eligible. Deliver it only after
+// the guest instruction finishes and JIT register locals are committed.
+pub static mut MMIO_IRQ_CHECKPOINT: u32 = 0;
+
 pub unsafe fn mmap_write32(addr: u32, value: i32) {
     if in_svga_lfb(addr) {
         vga::mark_dirty(addr);
@@ -319,12 +323,14 @@ pub unsafe fn mmap_write32(addr: u32, value: i32) {
         )
     }
     else if addr >= APIC_MEM_ADDRESS && addr < APIC_MEM_ADDRESS + APIC_MEM_SIZE {
+        // Queue interrupts here; CPU checkpoints deliver them after the current
+        // instruction has completed and JIT register locals have been committed.
         apic::write32(addr - APIC_MEM_ADDRESS, value as u32);
-        handle_irqs();
+        MMIO_IRQ_CHECKPOINT = 1;
     }
     else if addr >= IOAPIC_MEM_ADDRESS && addr < IOAPIC_MEM_ADDRESS + IOAPIC_MEM_SIZE {
         ioapic::write32(addr - IOAPIC_MEM_ADDRESS, value as u32);
-        handle_irqs();
+        MMIO_IRQ_CHECKPOINT = 1;
     }
     else {
         ext::mmap_write32(addr, value)

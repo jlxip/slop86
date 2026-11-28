@@ -24,6 +24,7 @@
   (import "e" "trigger_gp_jit" (func $e.trigger_gp_jit (type $t2)))
   (import "e" "safe_read32s_slow_jit" (func $e.safe_read32s_slow_jit (type $t7)))
   (import "e" "safe_write32_slow_jit" (func $e.safe_write32_slow_jit (type $t16)))
+  (import "e" "handle_irqs" (func $e.handle_irqs (type $t0)))
   (import "e" "jit_find_cache_entry_in_page" (func $e.jit_find_cache_entry_in_page (type $t16)))
   (import "e" "exit_jit" (func $e.exit_jit (type $t0)))
   (import "e" "m" (memory {normalised output}))
@@ -249,6 +250,53 @@
             (i32.store offset=556
               (i32.const 0)
               (get_local $l9))
+            (if $I9
+              (i32.load
+                (i32.const {normalised output}))
+              (then
+                (i32.store
+                  (i32.const {normalised output})
+                  (i32.const 0))
+                (i32.store
+                  (i32.const 556)
+                  (i32.or
+                    (i32.and
+                      (i32.load
+                        (i32.const 556))
+                      (i32.const -4096))
+                    (i32.const 2)))
+                (i32.store
+                  (i32.const 64)
+                  (get_local $l0))
+                (i32.store
+                  (i32.const 68)
+                  (get_local $l1))
+                (i32.store
+                  (i32.const 72)
+                  (get_local $l2))
+                (i32.store
+                  (i32.const 76)
+                  (get_local $l3))
+                (i32.store
+                  (i32.const 80)
+                  (get_local $l4))
+                (i32.store
+                  (i32.const 84)
+                  (get_local $l5))
+                (i32.store
+                  (i32.const 88)
+                  (get_local $l6))
+                (i32.store
+                  (i32.const 92)
+                  (get_local $l7))
+                (call $e.handle_irqs)
+                (i32.store
+                  (i32.const 664)
+                  (i32.add
+                    (i32.load
+                      (i32.const 664))
+                    (get_local $l8)))
+                (return)))
             (br_if $L2
               (i32.ge_s
                 (tee_local $p0

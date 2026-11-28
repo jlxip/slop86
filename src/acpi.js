@@ -82,6 +82,11 @@ export function ACPI(cpu)
     {
         dbg_log("ACPI status write: " + h(value), LOG_ACPI);
         this.status = value;
+        // SeaBIOS advertises S5 with sleep type 0. SLP_EN requests power off.
+        if((value & 0x3C00) === 0x2000)
+        {
+            this.cpu.bus.send("cpu-shutdown");
+        }
     });
 
     // ACPI, pmtimer

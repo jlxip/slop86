@@ -116,6 +116,16 @@ async function test_parallel_port(lpt, enable_lpt2)
         console.log("Waiting for C:\\>");
         await expect(emulator, "", ["C:\\>"], 10000);
 
+        if(lpt === 0)
+        {
+            await emulator.stop();
+            const saved = await emulator.save_state();
+            await emulator.restore_state(saved);
+            assert.equal(emulator.v86.cpu.devices.parallel0.read_status(), STATUS_IDLE,
+                "a restored idle status is a byte, not null");
+            emulator.run();
+        }
+
         console.log("Printing to " + dos_device);
         await expect(emulator, "echo " + expected_text + ">" + dos_device + "\n", ["", "C:\\>"], 5000);
 
