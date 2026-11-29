@@ -11,7 +11,7 @@ const {V86} = await import(new URL(release ? "build/libv86.mjs" : "src/main.js",
 const output = path.join(root, "build/apic-mmio-tests");
 fs.mkdirSync(output, {recursive:true});
 let passed = 0;
-for(const test of [1, 2, 3, 4, 5]) for(const interpreter of test === 4 ? [true] : [true, false])
+for(const test of [1, 2, 3, 4, 5, 6]) for(const interpreter of test === 4 ? [true] : [true, false])
 {
     const binary = path.join(output, `${test}.bin`);
     const assembled = spawnSync("nasm", ["-f", "bin", `-DCASE=${test}`, path.join(root, "tests/api/apic-mmio.asm"), "-o", binary], {encoding:"utf8"});
@@ -144,6 +144,7 @@ for(const test of [1, 2, 3, 4, 5]) for(const interpreter of test === 4 ? [true] 
         assert.equal(cpu.read32s(0x9010), 0x12345678, label+": function returned to its caller");
         assert.equal(cpu.read32s(0x9014), +(test === 3), label+": high-priority handler returned");
         if(test === 5) assert.equal(cpu.read32s(0x9018), 0, label+": pending IPI was delivered before the next instruction");
+        if(test === 6) assert.equal(cpu.read32s(0x9018), 0x61626364, label+": protected MMIO must not corrupt the following call target");
         assert.ok(cpu.read32s(0x9004) >= entry && cpu.read32s(0x9004) < 0x1000 + code.length, label+": saved EIP belongs to interrupted code");
         const apic = new Uint32Array(cpu.wasm_memory.buffer, cpu.get_apic_addr(), 46);
         assert.deepEqual(Array.from(apic.slice(16,32)), Array(16).fill(0), label+": IRR/ISR drained");

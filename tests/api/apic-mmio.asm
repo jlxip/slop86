@@ -16,7 +16,13 @@ finished:
     jmp finished
 
 release_priority:
-%if CASE == 1
+%if CASE == 6
+    cli
+    sti
+    mov dword [0xfee000b0], 0 ; No eligible IRQ: the shadow still consumes the MMIO flag.
+    call cross_page_target ; A stale flag must not rewrite this call target.
+    mov dword [0xfee00080], 0
+%elif CASE == 1
     mov dword [0xfee00080], 0 ; TPR admits the pending interrupt.
     mov eax, [0xfee00080]
 %elif CASE == 5
@@ -57,3 +63,10 @@ high_handler:
     inc dword [0x9014]
     popad
     iretd
+
+%if CASE == 6
+    times 0x1000 - ($ - $$) db 0x90
+cross_page_target:
+    mov dword [0x9018], 0x61626364
+    ret
+%endif

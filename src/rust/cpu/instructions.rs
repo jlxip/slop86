@@ -184,6 +184,9 @@ unsafe fn run_with_interrupt_shadow() {
 
     interrupt_shadow = prev;
     if !interrupt_shadow {
+        // This instruction boundary consumes the MMIO request even when no IRQ
+        // is eligible. Do not leak it into a later compiled CALL's checkpoint.
+        crate::cpu::memory::MMIO_IRQ_CHECKPOINT = 0;
         handle_irqs();
     }
 }
@@ -2347,13 +2350,15 @@ pub unsafe fn instr_FA() {
 }
 
 #[no_mangle]
-pub unsafe fn instr_FB_without_fault() -> bool {
+pub unsafe fn instr_FB() {
     // sti
     if !*protected_mode
         || if 0 != *flags & FLAG_VM { getiopl() == 3 } else { getiopl() >= *cpl as i32 }
     {
+        if *flags & FLAG_INTERRUPT != 0 {
+            return;
+        }
         *flags |= FLAG_INTERRUPT;
-        return true;
     }
     else if false
         && getiopl() < 3
@@ -2366,18 +2371,13 @@ pub unsafe fn instr_FB_without_fault() -> bool {
         }
     {
         *flags |= FLAG_VIF;
-        return true;
     }
     else {
         dbg_log!("sti #gp");
-        return false;
-    };
-}
-pub unsafe fn instr_FB() {
-    if !instr_FB_without_fault() {
         trigger_gp(0);
+        return;
     }
-    else if *flags & FLAG_TRAP == 0 {
+    if *flags & FLAG_TRAP == 0 {
         // STI inhibits maskable IRQs, not the single-step trap after STI itself.
         run_with_interrupt_shadow();
     }

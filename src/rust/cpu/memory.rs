@@ -115,16 +115,24 @@ pub fn in_svga_lfb(addr: u32) -> bool {
     addr >= VGA_LFB_ADDRESS && addr <= unsafe { VGA_LFB_ADDRESS + (vga_memory_size - 1) }
 }
 
+fn in_apic_mmio_range(addr: u32) -> bool {
+    addr >= APIC_MEM_ADDRESS && addr < APIC_MEM_ADDRESS + APIC_MEM_SIZE
+}
+
+fn in_ioapic_mmio_range(addr: u32) -> bool {
+    addr >= IOAPIC_MEM_ADDRESS && addr < IOAPIC_MEM_ADDRESS + IOAPIC_MEM_SIZE
+}
+
 #[no_mangle]
 pub fn read8(addr: u32) -> i32 {
     if in_mapped_range(addr) {
         if in_svga_lfb(addr) {
             unsafe { *vga_mem8.offset((addr - VGA_LFB_ADDRESS) as isize) as i32 }
         }
-        else if addr >= APIC_MEM_ADDRESS && addr < APIC_MEM_ADDRESS + APIC_MEM_SIZE {
+        else if in_apic_mmio_range(addr) {
             apic::read32((addr - APIC_MEM_ADDRESS) & !3) as i32 >> 8 * (addr & 3) & 0xFF
         }
-        else if addr >= IOAPIC_MEM_ADDRESS && addr < IOAPIC_MEM_ADDRESS + IOAPIC_MEM_SIZE {
+        else if in_ioapic_mmio_range(addr) {
             ioapic::read32((addr - IOAPIC_MEM_ADDRESS) & !3) as i32 >> 8 * (addr & 3) & 0xFF
         }
         else {
@@ -166,10 +174,10 @@ pub fn read32s(addr: u32) -> i32 {
                 ptr::read_unaligned(vga_mem8.offset((addr - VGA_LFB_ADDRESS) as isize) as *const i32)
             } // XXX
         }
-        else if addr >= APIC_MEM_ADDRESS && addr < APIC_MEM_ADDRESS + APIC_MEM_SIZE {
+        else if in_apic_mmio_range(addr) {
             apic::read32(addr - APIC_MEM_ADDRESS) as i32
         }
-        else if addr >= IOAPIC_MEM_ADDRESS && addr < IOAPIC_MEM_ADDRESS + IOAPIC_MEM_SIZE {
+        else if in_ioapic_mmio_range(addr) {
             ioapic::read32(addr - IOAPIC_MEM_ADDRESS) as i32
         }
         else {
@@ -322,13 +330,13 @@ pub unsafe fn mmap_write32(addr: u32, value: i32) {
             value,
         )
     }
-    else if addr >= APIC_MEM_ADDRESS && addr < APIC_MEM_ADDRESS + APIC_MEM_SIZE {
+    else if in_apic_mmio_range(addr) {
         // Queue interrupts here; CPU checkpoints deliver them after the current
         // instruction has completed and JIT register locals have been committed.
         apic::write32(addr - APIC_MEM_ADDRESS, value as u32);
         MMIO_IRQ_CHECKPOINT = 1;
     }
-    else if addr >= IOAPIC_MEM_ADDRESS && addr < IOAPIC_MEM_ADDRESS + IOAPIC_MEM_SIZE {
+    else if in_ioapic_mmio_range(addr) {
         ioapic::write32(addr - IOAPIC_MEM_ADDRESS, value as u32);
         MMIO_IRQ_CHECKPOINT = 1;
     }
