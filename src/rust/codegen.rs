@@ -2489,24 +2489,555 @@ pub fn gen_test_jcxz(ctx: &mut JitContext, is_asize_32: bool) {
 
 pub fn gen_fpu_get_sti(ctx: &mut JitContext, i: u32) {
     ctx.builder
-        .const_i32(global_pointers::sse_scratch_register as i32);
+        .load_fixed_u8(global_pointers::fpu_stack_ptr as u32);
     ctx.builder.const_i32(i as i32);
-    ctx.builder.call_fn2("fpu_get_sti_jit");
+    ctx.builder.add_i32();
+    ctx.builder.const_i32(7);
+    ctx.builder.and_i32();
+    let index = ctx.builder.set_new_local();
+    let address = gen_fpu_register_address(ctx, &index);
+    gen_fpu_empty_bit(ctx, &index);
+    let empty = ctx.builder.tee_new_local();
+    ctx.builder.if_i64();
+    // Match fpu_get_sti's masked stack fault without changing the F80 payload.
+    gen_fpu_status(ctx, !0x200, 0x41);
+    ctx.builder
+        .const_i64(crate::softfloat::F80::INDEFINITE_NAN.mantissa as i64);
+    ctx.builder.else_();
+    ctx.builder.get_local(&address);
+    ctx.builder.load_aligned_i64(0);
+    ctx.builder.block_end();
+    ctx.builder
+        .const_i32(crate::softfloat::F80::INDEFINITE_NAN.sign_exponent as i32);
+    ctx.builder.get_local(&address);
+    ctx.builder.load_aligned_u16(8);
+    ctx.builder.get_local(&empty);
+    ctx.builder.select();
+    ctx.builder.free_local(empty);
+    ctx.builder.free_local(address);
+    ctx.builder.free_local(index);
+}
+
+fn gen_fpu_register_address(ctx: &mut JitContext, index: &WasmLocal) -> WasmLocal {
+    ctx.builder.get_local(index);
+    ctx.builder
+        .const_i32(std::mem::size_of::<crate::softfloat::F80>() as i32);
+    ctx.builder.mul_i32();
+    ctx.builder.const_i32(global_pointers::fpu_st as i32);
+    ctx.builder.add_i32();
+    ctx.builder.set_new_local()
+}
+
+fn gen_fpu_empty_bit(ctx: &mut JitContext, index: &WasmLocal) {
+    ctx.builder
+        .load_fixed_u8(global_pointers::fpu_stack_empty as u32);
+    ctx.builder.get_local(index);
+    ctx.builder.shr_u_i32();
+    ctx.builder.const_i32(1);
+    ctx.builder.and_i32();
+}
+
+fn gen_fpu_status(ctx: &mut JitContext, mask: i32, set: i32) {
+    ctx.builder
+        .const_i32(global_pointers::fpu_status_word as i32);
+    ctx.builder
+        .load_fixed_u16(global_pointers::fpu_status_word as u32);
+    ctx.builder.const_i32(mask);
+    ctx.builder.and_i32();
+    ctx.builder.const_i32(set);
+    ctx.builder.or_i32();
+    ctx.builder.store_aligned_u16(0);
+}
+
+pub fn gen_fpu_push(ctx: &mut JitContext) {
+    let exponent = ctx.builder.set_new_local();
+    let mantissa = ctx.builder.set_new_local_i64();
+    ctx.builder
+        .load_fixed_u8(global_pointers::fpu_stack_ptr as u32);
+    ctx.builder.const_i32(1);
+    ctx.builder.sub_i32();
+    ctx.builder.const_i32(7);
+    ctx.builder.and_i32();
+    let index = ctx.builder.set_new_local();
+    ctx.builder.const_i32(global_pointers::fpu_stack_ptr as i32);
+    ctx.builder.get_local(&index);
+    ctx.builder.store_u8(0);
+    let address = gen_fpu_register_address(ctx, &index);
+    gen_fpu_empty_bit(ctx, &index);
+    ctx.builder.if_void();
+    gen_fpu_status(ctx, !0x200, 0);
+    ctx.builder
+        .const_i32(global_pointers::fpu_stack_empty as i32);
+    ctx.builder
+        .load_fixed_u8(global_pointers::fpu_stack_empty as u32);
+    ctx.builder.const_i32(1);
+    ctx.builder.get_local(&index);
+    ctx.builder.shl_i32();
+    ctx.builder.const_i32(-1);
+    ctx.builder.xor_i32();
+    ctx.builder.and_i32();
+    ctx.builder.store_u8(0);
+    ctx.builder.get_local(&address);
+    ctx.builder.get_local_i64(&mantissa);
+    ctx.builder.store_aligned_i64(0);
+    ctx.builder.get_local(&address);
+    ctx.builder.get_local(&exponent);
+    ctx.builder.store_aligned_u16(8);
+    ctx.builder.else_();
+    gen_fpu_status(ctx, -1, 0x241);
+    ctx.builder.get_local(&address);
+    ctx.builder
+        .const_i64(crate::softfloat::F80::INDEFINITE_NAN.mantissa as i64);
+    ctx.builder.store_aligned_i64(0);
+    ctx.builder.get_local(&address);
+    ctx.builder
+        .const_i32(crate::softfloat::F80::INDEFINITE_NAN.sign_exponent as i32);
+    ctx.builder.store_aligned_u16(8);
+    ctx.builder.block_end();
+    ctx.builder.free_local(address);
+    ctx.builder.free_local(index);
+    ctx.builder.free_local_i64(mantissa);
+    ctx.builder.free_local(exponent);
+}
+
+pub fn gen_fpu_pop(ctx: &mut JitContext) {
+    ctx.builder
+        .load_fixed_u8(global_pointers::fpu_stack_ptr as u32);
+    let index = ctx.builder.set_new_local();
+    ctx.builder
+        .const_i32(global_pointers::fpu_stack_empty as i32);
+    ctx.builder
+        .load_fixed_u8(global_pointers::fpu_stack_empty as u32);
+    ctx.builder.const_i32(1);
+    ctx.builder.get_local(&index);
+    ctx.builder.shl_i32();
+    ctx.builder.or_i32();
+    ctx.builder.store_u8(0);
+    ctx.builder.const_i32(global_pointers::fpu_stack_ptr as i32);
+    ctx.builder.get_local(&index);
+    ctx.builder.const_i32(1);
+    ctx.builder.add_i32();
+    ctx.builder.const_i32(7);
+    ctx.builder.and_i32();
+    ctx.builder.store_u8(0);
+    ctx.builder.free_local(index);
+}
+
+pub fn gen_fpu_load_m32(ctx: &mut JitContext, modrm_byte: ModrmByte) {
+    // Resolve the operand before changing any FPU or SoftFloat state.
+    gen_modrm_resolve_safe_read32(ctx, modrm_byte);
+    let value = ctx.builder.set_new_local();
+    ctx.builder.get_local(&value);
+    ctx.builder.const_i32(23);
+    ctx.builder.shr_u_i32();
+    ctx.builder.const_i32(0xFF);
+    ctx.builder.and_i32();
+    let exponent = ctx.builder.set_new_local();
+    ctx.builder.get_local(&exponent);
+    ctx.builder.const_i32(1);
+    ctx.builder.sub_i32();
+    ctx.builder.const_i32(254);
+    ctx.builder.ltu_i32();
+    ctx.builder.if_void();
+    // Normal binary32 values expand exactly: 24 significand bits into F80.
+    ctx.builder
+        .const_i32(crate::softfloat::softfloat_exception_flags_ptr() as i32);
+    ctx.builder.const_i32(0);
+    ctx.builder.store_u8(0);
+    ctx.builder
+        .const_i32(global_pointers::sse_scratch_register as i32);
+    ctx.builder.get_local(&value);
+    ctx.builder.const_i32(0x7FFFFF);
+    ctx.builder.and_i32();
+    ctx.builder.const_i32(0x800000);
+    ctx.builder.or_i32();
+    ctx.builder.extend_unsigned_i32_to_i64();
+    ctx.builder.const_i64(40);
+    ctx.builder.shl_i64();
+    ctx.builder.store_aligned_i64(0);
+    ctx.builder
+        .const_i32(global_pointers::sse_scratch_register as i32);
+    ctx.builder.get_local(&value);
+    ctx.builder.const_i32(16);
+    ctx.builder.shr_u_i32();
+    ctx.builder.const_i32(0x8000);
+    ctx.builder.and_i32();
+    ctx.builder.get_local(&exponent);
+    ctx.builder.const_i32(0x3F80);
+    ctx.builder.add_i32();
+    ctx.builder.or_i32();
+    ctx.builder.store_aligned_u16(8);
+    ctx.builder.else_();
+    // Preserve SoftFloat's zero/subnormal/infinity/NaN handling and exceptions.
+    ctx.builder
+        .const_i32(global_pointers::sse_scratch_register as i32);
+    ctx.builder.get_local(&value);
+    ctx.builder.call_fn2("f32_to_f80_jit");
+    ctx.builder.block_end();
+    ctx.builder.free_local(exponent);
+    ctx.builder.free_local(value);
     ctx.builder
         .load_fixed_i64(global_pointers::sse_scratch_register as u32);
     ctx.builder
         .load_fixed_u16(global_pointers::sse_scratch_register as u32 + 8);
 }
 
-pub fn gen_fpu_load_m32(ctx: &mut JitContext, modrm_byte: ModrmByte) {
+pub fn gen_fpu_mul_exact24(ctx: &mut JitContext, target_index: u32) {
+    let b_full_exp = ctx.builder.set_new_local();
+    let b = ctx.builder.set_new_local_i64();
     ctx.builder
-        .const_i32(global_pointers::sse_scratch_register as i32);
-    gen_modrm_resolve_safe_read32(ctx, modrm_byte);
-    ctx.builder.call_fn2("f32_to_f80_jit");
+        .load_fixed_u8(global_pointers::fpu_stack_ptr as u32);
+    let top = ctx.builder.set_new_local();
+    let address = gen_fpu_register_address(ctx, &top);
+    ctx.builder.get_local(&address);
+    ctx.builder.load_aligned_i64(0);
+    let a = ctx.builder.set_new_local_i64();
+    ctx.builder.get_local(&address);
+    ctx.builder.load_aligned_u16(8);
+    let a_full_exp = ctx.builder.set_new_local();
+    ctx.builder.get_local(&a_full_exp);
+    ctx.builder.const_i32(32767);
+    ctx.builder.and_i32();
+    let exp_a = ctx.builder.set_new_local();
+    ctx.builder.get_local(&b_full_exp);
+    ctx.builder.const_i32(32767);
+    ctx.builder.and_i32();
+    let exp_b = ctx.builder.set_new_local();
     ctx.builder
-        .load_fixed_i64(global_pointers::sse_scratch_register as u32);
+        .load_fixed_u16(global_pointers::fpu_control_word as u32);
+    let cw = ctx.builder.set_new_local();
+    gen_fpu_empty_bit(ctx, &top);
+    let empty = ctx.builder.set_new_local();
+    // In PC53/nearest, a normal 24x24-bit product is exact and raises no flags.
+    ctx.builder.get_local(&empty);
+    ctx.builder.eqz_i32();
+    ctx.builder.get_local(&cw);
+    ctx.builder.const_i32(3840);
+    ctx.builder.and_i32();
+    ctx.builder.const_i32(512);
+    ctx.builder.eq_i32();
+    ctx.builder.and_i32();
+    ctx.builder.get_local(&exp_a);
+    ctx.builder.const_i32(15873);
+    ctx.builder.sub_i32();
+    ctx.builder.const_i32(1021);
+    ctx.builder.ltu_i32();
+    ctx.builder.and_i32();
+    ctx.builder.get_local(&exp_b);
+    ctx.builder.const_i32(15873);
+    ctx.builder.sub_i32();
+    ctx.builder.const_i32(1021);
+    ctx.builder.ltu_i32();
+    ctx.builder.and_i32();
+    ctx.builder.get_local_i64(&a);
+    ctx.builder.get_local_i64(&b);
+    ctx.builder.and_i64();
+    ctx.builder.const_i64(63);
+    ctx.builder.shr_u_i64();
+    ctx.builder.wrap_i64_to_i32();
+    ctx.builder.and_i32();
+    ctx.builder.get_local_i64(&a);
+    ctx.builder.get_local_i64(&b);
+    ctx.builder.or_i64();
+    ctx.builder.const_i64(0xFF_FFFF_FFFF);
+    ctx.builder.and_i64();
+    ctx.builder.const_i64(0);
+    ctx.builder.eq_i64();
+    ctx.builder.and_i32();
+    ctx.builder.if_void();
+    ctx.builder.get_local_i64(&a);
+    ctx.builder.const_i64(40);
+    ctx.builder.shr_u_i64();
+    ctx.builder.get_local_i64(&b);
+    ctx.builder.const_i64(40);
+    ctx.builder.shr_u_i64();
+    ctx.builder.mul_i64();
+    let product = ctx.builder.set_new_local_i64();
+    ctx.builder.get_local_i64(&product);
+    ctx.builder.const_i64(47);
+    ctx.builder.shr_u_i64();
+    ctx.builder.wrap_i64_to_i32();
+    let high = ctx.builder.set_new_local();
+    ctx.builder.get_local(&top);
+    ctx.builder.const_i32(target_index as i32);
+    ctx.builder.add_i32();
+    ctx.builder.const_i32(7);
+    ctx.builder.and_i32();
+    let index = ctx.builder.set_new_local();
+    let destination = gen_fpu_register_address(ctx, &index);
+    // The leading bit is 46 or 47; retain all 47/48 significant bits in F80.
+    ctx.builder.get_local(&destination);
+    ctx.builder.get_local_i64(&product);
+    ctx.builder.const_i64(17);
+    ctx.builder.get_local(&high);
+    ctx.builder.extend_unsigned_i32_to_i64();
+    ctx.builder.sub_i64();
+    ctx.builder.shl_i64();
+    ctx.builder.store_aligned_i64(0);
+    ctx.builder.get_local(&destination);
+    ctx.builder.get_local(&a_full_exp);
+    ctx.builder.get_local(&b_full_exp);
+    ctx.builder.xor_i32();
+    ctx.builder.const_i32(32768);
+    ctx.builder.and_i32();
+    ctx.builder.get_local(&exp_a);
+    ctx.builder.get_local(&exp_b);
+    ctx.builder.add_i32();
+    ctx.builder.const_i32(16383);
+    ctx.builder.sub_i32();
+    ctx.builder.get_local(&high);
+    ctx.builder.add_i32();
+    ctx.builder.or_i32();
+    ctx.builder.store_aligned_u16(8);
+    // FMUL does not clear or accumulate SoftFloat flags; exact math leaves them intact.
+    ctx.builder.else_();
+    ctx.builder.const_i32(target_index as i32);
+    ctx.builder.get_local_i64(&b);
+    ctx.builder.get_local(&b_full_exp);
+    ctx.builder.call_fn3_i32_i64_i32("fpu_fmul");
+    ctx.builder.block_end();
+    ctx.builder.free_local(destination);
+    ctx.builder.free_local(index);
+    ctx.builder.free_local(high);
+    ctx.builder.free_local_i64(product);
+    ctx.builder.free_local(empty);
+    ctx.builder.free_local(cw);
+    ctx.builder.free_local(exp_b);
+    ctx.builder.free_local(exp_a);
+    ctx.builder.free_local(a_full_exp);
+    ctx.builder.free_local_i64(a);
+    ctx.builder.free_local(address);
+    ctx.builder.free_local(top);
+    ctx.builder.free_local_i64(b);
+    ctx.builder.free_local(b_full_exp);
+}
+
+pub fn gen_fpu_add_native53(ctx: &mut JitContext, target_index: u32) {
+    let b_full_exp = ctx.builder.set_new_local();
+    let b = ctx.builder.set_new_local_i64();
     ctx.builder
-        .load_fixed_u16(global_pointers::sse_scratch_register as u32 + 8);
+        .load_fixed_u8(global_pointers::fpu_stack_ptr as u32);
+    let top = ctx.builder.set_new_local();
+    let address = gen_fpu_register_address(ctx, &top);
+    ctx.builder.get_local(&address);
+    ctx.builder.load_aligned_i64(0);
+    let a = ctx.builder.set_new_local_i64();
+    ctx.builder.get_local(&address);
+    ctx.builder.load_aligned_u16(8);
+    let a_full_exp = ctx.builder.set_new_local();
+    ctx.builder.get_local(&a_full_exp);
+    ctx.builder.const_i32(32767);
+    ctx.builder.and_i32();
+    let exp_a = ctx.builder.set_new_local();
+    ctx.builder.get_local(&b_full_exp);
+    ctx.builder.const_i32(32767);
+    ctx.builder.and_i32();
+    let exp_b = ctx.builder.set_new_local();
+    ctx.builder
+        .load_fixed_u16(global_pointers::fpu_control_word as u32);
+    let cw = ctx.builder.set_new_local();
+    gen_fpu_empty_bit(ctx, &top);
+    let empty = ctx.builder.set_new_local();
+    // PC53/nearest plus canonical 53-bit inputs makes binary64 addition equivalent.
+    // The exponent band also keeps FastTwoSum intermediates normal or zero.
+    ctx.builder.get_local(&empty);
+    ctx.builder.eqz_i32();
+    ctx.builder.get_local(&cw);
+    ctx.builder.const_i32(3840);
+    ctx.builder.and_i32();
+    ctx.builder.const_i32(512);
+    ctx.builder.eq_i32();
+    ctx.builder.and_i32();
+    ctx.builder.get_local(&exp_a);
+    ctx.builder.const_i32(15873);
+    ctx.builder.sub_i32();
+    ctx.builder.const_i32(1021);
+    ctx.builder.ltu_i32();
+    ctx.builder.and_i32();
+    ctx.builder.get_local(&exp_b);
+    ctx.builder.const_i32(15873);
+    ctx.builder.sub_i32();
+    ctx.builder.const_i32(1021);
+    ctx.builder.ltu_i32();
+    ctx.builder.and_i32();
+    ctx.builder.get_local_i64(&a);
+    ctx.builder.get_local_i64(&b);
+    ctx.builder.and_i64();
+    ctx.builder.const_i64(63);
+    ctx.builder.shr_u_i64();
+    ctx.builder.wrap_i64_to_i32();
+    ctx.builder.and_i32();
+    ctx.builder.get_local_i64(&a);
+    ctx.builder.get_local_i64(&b);
+    ctx.builder.or_i64();
+    ctx.builder.const_i64(0x7FF);
+    ctx.builder.and_i64();
+    ctx.builder.const_i64(0);
+    ctx.builder.eq_i64();
+    ctx.builder.and_i32();
+    ctx.builder.if_void();
+    ctx.builder.get_local_i64(&a);
+    ctx.builder.const_i64(11);
+    ctx.builder.shr_u_i64();
+    ctx.builder.const_i64(0x000F_FFFF_FFFF_FFFF);
+    ctx.builder.and_i64();
+    ctx.builder.get_local(&exp_a);
+    ctx.builder.const_i32(15360);
+    ctx.builder.sub_i32();
+    ctx.builder.extend_unsigned_i32_to_i64();
+    ctx.builder.const_i64(52);
+    ctx.builder.shl_i64();
+    ctx.builder.or_i64();
+    ctx.builder.get_local(&a_full_exp);
+    ctx.builder.const_i32(32768);
+    ctx.builder.and_i32();
+    ctx.builder.extend_unsigned_i32_to_i64();
+    ctx.builder.const_i64(48);
+    ctx.builder.shl_i64();
+    ctx.builder.or_i64();
+    let a_bits = ctx.builder.set_new_local_i64();
+    ctx.builder.get_local_i64(&b);
+    ctx.builder.const_i64(11);
+    ctx.builder.shr_u_i64();
+    ctx.builder.const_i64(0x000F_FFFF_FFFF_FFFF);
+    ctx.builder.and_i64();
+    ctx.builder.get_local(&exp_b);
+    ctx.builder.const_i32(15360);
+    ctx.builder.sub_i32();
+    ctx.builder.extend_unsigned_i32_to_i64();
+    ctx.builder.const_i64(52);
+    ctx.builder.shl_i64();
+    ctx.builder.or_i64();
+    ctx.builder.get_local(&b_full_exp);
+    ctx.builder.const_i32(32768);
+    ctx.builder.and_i32();
+    ctx.builder.extend_unsigned_i32_to_i64();
+    ctx.builder.const_i64(48);
+    ctx.builder.shl_i64();
+    ctx.builder.or_i64();
+    let b_bits = ctx.builder.set_new_local_i64();
+    ctx.builder.get_local_i64(&a_bits);
+    ctx.builder.const_i64(0x7FFF_FFFF_FFFF_FFFF);
+    ctx.builder.and_i64();
+    ctx.builder.get_local_i64(&b_bits);
+    ctx.builder.const_i64(0x7FFF_FFFF_FFFF_FFFF);
+    ctx.builder.and_i64();
+    ctx.builder.gtu_i64();
+    let a_is_big = ctx.builder.set_new_local();
+    ctx.builder.get_local_i64(&a_bits);
+    ctx.builder.get_local_i64(&b_bits);
+    ctx.builder.get_local(&a_is_big);
+    ctx.builder.select();
+    let big = ctx.builder.set_new_local_i64();
+    ctx.builder.get_local_i64(&b_bits);
+    ctx.builder.get_local_i64(&a_bits);
+    ctx.builder.get_local(&a_is_big);
+    ctx.builder.select();
+    let small = ctx.builder.set_new_local_i64();
+    ctx.builder.get_local_i64(&big);
+    ctx.builder.reinterpret_i64_as_f64();
+    ctx.builder.get_local_i64(&small);
+    ctx.builder.reinterpret_i64_as_f64();
+    ctx.builder.add_f64();
+    ctx.builder.reinterpret_f64_as_i64();
+    let sum = ctx.builder.set_new_local_i64();
+    ctx.builder.get_local_i64(&sum);
+    ctx.builder.reinterpret_i64_as_f64();
+    ctx.builder.get_local_i64(&big);
+    ctx.builder.reinterpret_i64_as_f64();
+    ctx.builder.sub_f64();
+    ctx.builder.reinterpret_f64_as_i64();
+    let z = ctx.builder.set_new_local_i64();
+    ctx.builder.get_local_i64(&small);
+    ctx.builder.reinterpret_i64_as_f64();
+    ctx.builder.get_local_i64(&z);
+    ctx.builder.reinterpret_i64_as_f64();
+    ctx.builder.sub_f64();
+    ctx.builder.reinterpret_f64_as_i64();
+    let error = ctx.builder.set_new_local_i64();
+    // FastTwoSum reconstructs the exact residual, including absorbed low bits.
+    ctx.builder
+        .const_i32(crate::softfloat::softfloat_exception_flags_ptr() as i32);
+    ctx.builder.get_local_i64(&error);
+    ctx.builder.const_i64(0x7FFF_FFFF_FFFF_FFFF);
+    ctx.builder.and_i64();
+    ctx.builder.const_i64(0);
+    ctx.builder.ne_i64();
+    ctx.builder.store_u8(0);
+    ctx.builder.get_local_i64(&sum);
+    ctx.builder.const_i64(52);
+    ctx.builder.shr_u_i64();
+    ctx.builder.wrap_i64_to_i32();
+    ctx.builder.const_i32(2047);
+    ctx.builder.and_i32();
+    let sum_exp = ctx.builder.set_new_local();
+    ctx.builder.get_local(&sum_exp);
+    ctx.builder.const_i32(0);
+    ctx.builder.ne_i32();
+    let nonzero = ctx.builder.set_new_local();
+    ctx.builder.get_local(&top);
+    ctx.builder.const_i32(target_index as i32);
+    ctx.builder.add_i32();
+    ctx.builder.const_i32(7);
+    ctx.builder.and_i32();
+    let index = ctx.builder.set_new_local();
+    let destination = gen_fpu_register_address(ctx, &index);
+    ctx.builder.get_local(&destination);
+    ctx.builder.get_local_i64(&sum);
+    ctx.builder.const_i64(0x000F_FFFF_FFFF_FFFF);
+    ctx.builder.and_i64();
+    ctx.builder.const_i64(0x0010_0000_0000_0000);
+    ctx.builder.or_i64();
+    ctx.builder.const_i64(11);
+    ctx.builder.shl_i64();
+    ctx.builder.const_i64(0);
+    ctx.builder.get_local(&nonzero);
+    ctx.builder.select();
+    ctx.builder.store_aligned_i64(0);
+    ctx.builder.get_local(&destination);
+    ctx.builder.get_local_i64(&sum);
+    ctx.builder.const_i64(48);
+    ctx.builder.shr_u_i64();
+    ctx.builder.wrap_i64_to_i32();
+    ctx.builder.const_i32(32768);
+    ctx.builder.and_i32();
+    ctx.builder.get_local(&sum_exp);
+    ctx.builder.const_i32(15360);
+    ctx.builder.add_i32();
+    ctx.builder.const_i32(0);
+    ctx.builder.get_local(&nonzero);
+    ctx.builder.select();
+    ctx.builder.or_i32();
+    ctx.builder.store_aligned_u16(8);
+    // Inexact is the only possible flag here; its existing status mapping is unchanged.
+    ctx.builder.else_();
+    ctx.builder.const_i32(target_index as i32);
+    ctx.builder.get_local_i64(&b);
+    ctx.builder.get_local(&b_full_exp);
+    ctx.builder.call_fn3_i32_i64_i32("fpu_fadd");
+    ctx.builder.block_end();
+    ctx.builder.free_local(destination);
+    ctx.builder.free_local(index);
+    ctx.builder.free_local(nonzero);
+    ctx.builder.free_local(sum_exp);
+    ctx.builder.free_local_i64(error);
+    ctx.builder.free_local_i64(z);
+    ctx.builder.free_local_i64(sum);
+    ctx.builder.free_local_i64(small);
+    ctx.builder.free_local_i64(big);
+    ctx.builder.free_local(a_is_big);
+    ctx.builder.free_local_i64(b_bits);
+    ctx.builder.free_local_i64(a_bits);
+    ctx.builder.free_local(empty);
+    ctx.builder.free_local(cw);
+    ctx.builder.free_local(exp_b);
+    ctx.builder.free_local(exp_a);
+    ctx.builder.free_local(a_full_exp);
+    ctx.builder.free_local_i64(a);
+    ctx.builder.free_local(address);
+    ctx.builder.free_local(top);
+    ctx.builder.free_local_i64(b);
+    ctx.builder.free_local(b_full_exp);
 }
 
 pub fn gen_fpu_load_m64(ctx: &mut JitContext, modrm_byte: ModrmByte) {

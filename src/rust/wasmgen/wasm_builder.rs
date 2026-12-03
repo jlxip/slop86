@@ -789,6 +789,10 @@ impl WasmBuilder {
     }
 
     pub fn add_i32(&mut self) { self.instruction_body.push(op::OP_I32ADD); }
+    pub fn and_i64(&mut self) { self.instruction_body.push(op::OP_I64AND); }
+    pub fn sub_i64(&mut self) { self.instruction_body.push(op::OP_I64SUB); }
+    pub fn add_f64(&mut self) { self.instruction_body.push(op::OP_F64ADD); }
+    pub fn sub_f64(&mut self) { self.instruction_body.push(op::OP_F64SUB); }
     pub fn add_i64(&mut self) { self.instruction_body.push(op::OP_I64ADD); }
     pub fn sub_i32(&mut self) { self.instruction_body.push(op::OP_I32SUB); }
     pub fn and_i32(&mut self) { self.instruction_body.push(op::OP_I32AND); }
@@ -834,9 +838,9 @@ impl WasmBuilder {
     pub fn reinterpret_i64_as_f64(&mut self) {
         self.instruction_body.push(op::OP_F64REINTERPRETI64);
     }
-    //pub fn reinterpret_f64_as_i64(&mut self) {
-    //    self.instruction_body.push(op::OP_I64REINTERPRETF64);
-    //}
+    pub fn reinterpret_f64_as_i64(&mut self) {
+        self.instruction_body.push(op::OP_I64REINTERPRETF64);
+    }
     //pub fn promote_f32_to_f64(&mut self) { self.instruction_body.push(op::OP_F64PROMOTEF32); }
     //pub fn demote_f64_to_f32(&mut self) { self.instruction_body.push(op::OP_F32DEMOTEF64); }
     //pub fn convert_i32_to_f64(&mut self) { self.instruction_body.push(op::OP_F64CONVERTSI32); }

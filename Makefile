@@ -373,7 +373,11 @@ trap-flag-test: build/v86-debug.wasm
 cpu-feature-state-test: build/v86-debug.wasm
 	node tests/api/cpu-feature-state.js
 
-api-tests: build/v86-debug.wasm worker-url-test disk-adapter-test stop-test trap-flag-test cpu-feature-state-test
+.PHONY: x87-stack-jit-test
+x87-stack-jit-test: build/v86-debug.wasm
+	node tests/api/x87-stack-jit.js
+
+api-tests: build/v86-debug.wasm worker-url-test disk-adapter-test stop-test trap-flag-test cpu-feature-state-test x87-stack-jit-test
 	node tests/api/apic-mmio.js
 	node tests/api/acpi-shutdown.js
 	./tests/api/clean-shutdown.js

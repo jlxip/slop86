@@ -3496,16 +3496,20 @@ fn instr_group_D8_reg_jit(ctx: &mut JitContext, r: u32, op: &str) {
 }
 
 pub fn instr_D8_0_mem_jit(ctx: &mut JitContext, modrm_byte: ModrmByte) {
-    instr_group_D8_mem_jit(ctx, modrm_byte, "fpu_fadd")
+    codegen::gen_fpu_load_m32(ctx, modrm_byte);
+    codegen::gen_fpu_add_native53(ctx, 0);
 }
 pub fn instr_D8_0_reg_jit(ctx: &mut JitContext, r: u32) {
-    instr_group_D8_reg_jit(ctx, r, "fpu_fadd")
+    codegen::gen_fpu_get_sti(ctx, r);
+    codegen::gen_fpu_add_native53(ctx, 0);
 }
 pub fn instr_D8_1_mem_jit(ctx: &mut JitContext, modrm_byte: ModrmByte) {
-    instr_group_D8_mem_jit(ctx, modrm_byte, "fpu_fmul")
+    codegen::gen_fpu_load_m32(ctx, modrm_byte);
+    codegen::gen_fpu_mul_exact24(ctx, 0);
 }
 pub fn instr_D8_1_reg_jit(ctx: &mut JitContext, r: u32) {
-    instr_group_D8_reg_jit(ctx, r, "fpu_fmul")
+    codegen::gen_fpu_get_sti(ctx, r);
+    codegen::gen_fpu_mul_exact24(ctx, 0);
 }
 pub fn instr_D8_2_mem_jit(ctx: &mut JitContext, modrm_byte: ModrmByte) {
     codegen::gen_fpu_load_m32(ctx, modrm_byte);
@@ -3550,11 +3554,11 @@ pub fn instr_D8_7_reg_jit(ctx: &mut JitContext, r: u32) {
 
 pub fn instr16_D9_0_mem_jit(ctx: &mut JitContext, modrm_byte: ModrmByte) {
     codegen::gen_fpu_load_m32(ctx, modrm_byte);
-    ctx.builder.call_fn2_i64_i32("fpu_push");
+    codegen::gen_fpu_push(ctx);
 }
 pub fn instr16_D9_0_reg_jit(ctx: &mut JitContext, r: u32) {
     codegen::gen_fpu_get_sti(ctx, r);
-    ctx.builder.call_fn2_i64_i32("fpu_push");
+    codegen::gen_fpu_push(ctx);
 }
 pub fn instr32_D9_0_reg_jit(ctx: &mut JitContext, r: u32) { instr16_D9_0_reg_jit(ctx, r) }
 pub fn instr32_D9_0_mem_jit(ctx: &mut JitContext, modrm_byte: ModrmByte) {
@@ -3603,7 +3607,7 @@ pub fn instr16_D9_3_mem_jit(ctx: &mut JitContext, modrm_byte: ModrmByte) {
     codegen::gen_safe_write32(ctx, &address_local, &value_local);
     ctx.builder.free_local(address_local);
     ctx.builder.free_local(value_local);
-    codegen::gen_fn0_const(ctx.builder, "fpu_pop");
+    codegen::gen_fpu_pop(ctx);
 }
 pub fn instr16_D9_3_reg_jit(ctx: &mut JitContext, r: u32) {
     codegen::gen_fn1_const(ctx.builder, "fpu_fstp", r);
@@ -3755,7 +3759,7 @@ pub fn instr_DA_7_mem_jit(ctx: &mut JitContext, modrm_byte: ModrmByte) {
 
 pub fn instr_DB_0_mem_jit(ctx: &mut JitContext, modrm_byte: ModrmByte) {
     codegen::gen_fpu_load_i32(ctx, modrm_byte);
-    ctx.builder.call_fn2_i64_i32("fpu_push");
+    codegen::gen_fpu_push(ctx);
 }
 pub fn instr_DB_0_reg_jit(ctx: &mut JitContext, r: u32) {
     codegen::gen_fn1_const(ctx.builder, "instr_DB_0_reg", r);
@@ -3770,7 +3774,7 @@ pub fn instr_DB_1_mem_jit(ctx: &mut JitContext, modrm_byte: ModrmByte) {
     codegen::gen_safe_write32(ctx, &address_local, &value_local);
     ctx.builder.free_local(address_local);
     ctx.builder.free_local(value_local);
-    codegen::gen_fn0_const(ctx.builder, "fpu_pop");
+    codegen::gen_fpu_pop(ctx);
 }
 pub fn instr_DB_1_reg_jit(ctx: &mut JitContext, r: u32) {
     codegen::gen_fn1_const(ctx.builder, "instr_DB_1_reg", r);
@@ -3798,7 +3802,7 @@ pub fn instr_DB_3_mem_jit(ctx: &mut JitContext, modrm_byte: ModrmByte) {
     codegen::gen_safe_write32(ctx, &address_local, &value_local);
     ctx.builder.free_local(address_local);
     ctx.builder.free_local(value_local);
-    codegen::gen_fn0_const(ctx.builder, "fpu_pop");
+    codegen::gen_fpu_pop(ctx);
 }
 pub fn instr_DB_3_reg_jit(ctx: &mut JitContext, r: u32) {
     codegen::gen_fn1_const(ctx.builder, "instr_DB_3_reg", r);
@@ -3837,16 +3841,20 @@ fn instr_group_DC_reg_jit(ctx: &mut JitContext, r: u32, op: &str) {
 }
 
 pub fn instr_DC_0_mem_jit(ctx: &mut JitContext, modrm_byte: ModrmByte) {
-    instr_group_DC_mem_jit(ctx, modrm_byte, "fpu_fadd")
+    codegen::gen_fpu_load_m64(ctx, modrm_byte);
+    codegen::gen_fpu_add_native53(ctx, 0);
 }
 pub fn instr_DC_0_reg_jit(ctx: &mut JitContext, r: u32) {
-    instr_group_DC_reg_jit(ctx, r, "fpu_fadd")
+    codegen::gen_fpu_get_sti(ctx, r);
+    codegen::gen_fpu_add_native53(ctx, r);
 }
 pub fn instr_DC_1_mem_jit(ctx: &mut JitContext, modrm_byte: ModrmByte) {
-    instr_group_DC_mem_jit(ctx, modrm_byte, "fpu_fmul")
+    codegen::gen_fpu_load_m64(ctx, modrm_byte);
+    codegen::gen_fpu_mul_exact24(ctx, 0);
 }
 pub fn instr_DC_1_reg_jit(ctx: &mut JitContext, r: u32) {
-    instr_group_DC_reg_jit(ctx, r, "fpu_fmul")
+    codegen::gen_fpu_get_sti(ctx, r);
+    codegen::gen_fpu_mul_exact24(ctx, r);
 }
 pub fn instr_DC_2_mem_jit(ctx: &mut JitContext, modrm_byte: ModrmByte) {
     codegen::gen_fpu_load_m64(ctx, modrm_byte);
@@ -3891,7 +3899,7 @@ pub fn instr_DC_7_reg_jit(ctx: &mut JitContext, r: u32) {
 
 pub fn instr16_DD_0_mem_jit(ctx: &mut JitContext, modrm_byte: ModrmByte) {
     codegen::gen_fpu_load_m64(ctx, modrm_byte);
-    ctx.builder.call_fn2_i64_i32("fpu_push");
+    codegen::gen_fpu_push(ctx);
 }
 pub fn instr16_DD_0_reg_jit(ctx: &mut JitContext, r: u32) {
     codegen::gen_fn1_const(ctx.builder, "fpu_ffree", r);
@@ -3910,7 +3918,7 @@ pub fn instr16_DD_1_mem_jit(ctx: &mut JitContext, modrm_byte: ModrmByte) {
     codegen::gen_safe_write64(ctx, &address_local, &value_local);
     ctx.builder.free_local(address_local);
     ctx.builder.free_local_i64(value_local);
-    codegen::gen_fn0_const(ctx.builder, "fpu_pop");
+    codegen::gen_fpu_pop(ctx);
 }
 pub fn instr16_DD_1_reg_jit(ctx: &mut JitContext, r: u32) {
     codegen::gen_fn1_const(ctx.builder, "fpu_fxch", r);
@@ -3945,7 +3953,7 @@ pub fn instr16_DD_3_mem_jit(ctx: &mut JitContext, modrm_byte: ModrmByte) {
     ctx.builder.call_fn2_i64_i32_ret_i64("f80_to_f64");
     let value_local = ctx.builder.set_new_local_i64();
     codegen::gen_safe_write64(ctx, &address_local, &value_local);
-    codegen::gen_fn0_const(ctx.builder, "fpu_pop");
+    codegen::gen_fpu_pop(ctx);
     ctx.builder.free_local(address_local);
     ctx.builder.free_local_i64(value_local);
 }
@@ -3979,20 +3987,24 @@ fn instr_group_DE_reg_jit(ctx: &mut JitContext, r: u32, op: &str) {
     ctx.builder.const_i32(r as i32);
     codegen::gen_fpu_get_sti(ctx, r);
     ctx.builder.call_fn3_i32_i64_i32(op);
-    codegen::gen_fn0_const(ctx.builder, "fpu_pop")
+    codegen::gen_fpu_pop(ctx)
 }
 
 pub fn instr_DE_0_mem_jit(ctx: &mut JitContext, modrm_byte: ModrmByte) {
     instr_group_DE_mem_jit(ctx, modrm_byte, "fpu_fadd")
 }
 pub fn instr_DE_0_reg_jit(ctx: &mut JitContext, r: u32) {
-    instr_group_DE_reg_jit(ctx, r, "fpu_fadd")
+    codegen::gen_fpu_get_sti(ctx, r);
+    codegen::gen_fpu_add_native53(ctx, r);
+    codegen::gen_fpu_pop(ctx);
 }
 pub fn instr_DE_1_mem_jit(ctx: &mut JitContext, modrm_byte: ModrmByte) {
     instr_group_DE_mem_jit(ctx, modrm_byte, "fpu_fmul")
 }
 pub fn instr_DE_1_reg_jit(ctx: &mut JitContext, r: u32) {
-    instr_group_DE_reg_jit(ctx, r, "fpu_fmul")
+    codegen::gen_fpu_get_sti(ctx, r);
+    codegen::gen_fpu_mul_exact24(ctx, r);
+    codegen::gen_fpu_pop(ctx);
 }
 pub fn instr_DE_2_mem_jit(ctx: &mut JitContext, modrm_byte: ModrmByte) {
     codegen::gen_fpu_load_i16(ctx, modrm_byte);
@@ -4001,7 +4013,7 @@ pub fn instr_DE_2_mem_jit(ctx: &mut JitContext, modrm_byte: ModrmByte) {
 pub fn instr_DE_2_reg_jit(ctx: &mut JitContext, r: u32) {
     codegen::gen_fpu_get_sti(ctx, r);
     ctx.builder.call_fn2_i64_i32("fpu_fcom");
-    codegen::gen_fn0_const(ctx.builder, "fpu_pop")
+    codegen::gen_fpu_pop(ctx)
 }
 pub fn instr_DE_3_mem_jit(ctx: &mut JitContext, modrm_byte: ModrmByte) {
     codegen::gen_fpu_load_i16(ctx, modrm_byte);
@@ -4011,7 +4023,7 @@ pub fn instr_DE_3_reg_jit(ctx: &mut JitContext, r: u32) {
     if r == 1 {
         codegen::gen_fpu_get_sti(ctx, r);
         ctx.builder.call_fn2_i64_i32("fpu_fcomp");
-        codegen::gen_fn0_const(ctx.builder, "fpu_pop")
+        codegen::gen_fpu_pop(ctx)
     }
     else {
         codegen::gen_trigger_ud(ctx);
@@ -4051,7 +4063,7 @@ pub fn instr_DF_1_mem_jit(ctx: &mut JitContext, modrm_byte: ModrmByte) {
     codegen::gen_safe_write16(ctx, &address_local, &value_local);
     ctx.builder.free_local(address_local);
     ctx.builder.free_local(value_local);
-    codegen::gen_fn0_const(ctx.builder, "fpu_pop");
+    codegen::gen_fpu_pop(ctx);
 }
 pub fn instr_DF_1_reg_jit(ctx: &mut JitContext, r: u32) {
     codegen::gen_fn1_const(ctx.builder, "fpu_fxch", r);
@@ -4079,7 +4091,7 @@ pub fn instr_DF_3_mem_jit(ctx: &mut JitContext, modrm_byte: ModrmByte) {
     codegen::gen_safe_write16(ctx, &address_local, &value_local);
     ctx.builder.free_local(address_local);
     ctx.builder.free_local(value_local);
-    codegen::gen_fn0_const(ctx.builder, "fpu_pop");
+    codegen::gen_fpu_pop(ctx);
 }
 pub fn instr_DF_3_reg_jit(ctx: &mut JitContext, r: u32) {
     codegen::gen_fn1_const(ctx.builder, "fpu_fstp", r);
@@ -4102,7 +4114,7 @@ pub fn instr_DF_4_reg_jit(ctx: &mut JitContext, r: u32) {
 
 pub fn instr_DF_5_mem_jit(ctx: &mut JitContext, modrm_byte: ModrmByte) {
     codegen::gen_fpu_load_i64(ctx, modrm_byte);
-    ctx.builder.call_fn2_i64_i32("fpu_push");
+    codegen::gen_fpu_push(ctx);
 }
 pub fn instr_DF_5_reg_jit(ctx: &mut JitContext, r: u32) {
     codegen::gen_fn1_const(ctx.builder, "fpu_fucomip", r);
@@ -4131,7 +4143,7 @@ pub fn instr_DF_7_mem_jit(ctx: &mut JitContext, modrm_byte: ModrmByte) {
     codegen::gen_safe_write64(ctx, &address_local, &value_local);
     ctx.builder.free_local(address_local);
     ctx.builder.free_local_i64(value_local);
-    codegen::gen_fn0_const(ctx.builder, "fpu_pop");
+    codegen::gen_fpu_pop(ctx);
 }
 
 pub fn instr16_EB_jit(_ctx: &mut JitContext, _imm8: u32) {

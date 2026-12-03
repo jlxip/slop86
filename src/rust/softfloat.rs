@@ -31,6 +31,12 @@ extern "C" {
     static mut softfloat_exceptionFlags: u8;
 }
 
+// Shared by JIT emission and diagnostics; this is existing SoftFloat storage.
+#[no_mangle]
+pub fn softfloat_exception_flags_ptr() -> *mut u8 {
+    std::ptr::addr_of_mut!(softfloat_exceptionFlags)
+}
+
 pub enum RoundingMode {
     NearEven,
     Trunc,

@@ -11,4 +11,4 @@ cp closure-compiler/compiler.jar "$snapshot/closure-compiler/compiler.jar"
 cd "$snapshot"
 node --check src/main.js
 make rustfmt
-make worker-url-test disk-adapter-test stop-test
+make worker-url-test disk-adapter-test stop-test x87-stack-jit-test
