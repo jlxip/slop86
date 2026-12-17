@@ -6,6 +6,7 @@ import {
 import { h } from "./lib.js";
 import { dbg_log } from "./log.js";
 import { SyncBuffer } from "./buffer.js";
+import { v86 } from "./main.js";
 
 // For Types Only
 import { CPU } from "./cpu.js";
@@ -293,6 +294,12 @@ SB16.prototype.dsp_reset = function()
 
     this.sampling_rate = 22050;
     this.bytes_per_sample = 1;
+    this.pcm_clock = -1;
+    this.pcm_deadline = 0;
+    this.pcm_credit = 0;
+    this.pcm_active = false;
+    this.bus.send("dac-reset");
+    this.bus.send("dac-tell-sampling-rate", this.sampling_rate);
 
     this.lower_irq(SB_IRQ_8BIT);
     this.irq_triggered.fill(0);
@@ -352,7 +359,14 @@ SB16.prototype.get_state = function()
 
     state[34] = this.irq;
     state[35] = this.irq_triggered;
-    //state[36]
+    state[36] = this.pcm_credit;
+    state[37] = this.pcm_active;
+    for(var channel = 0; channel < 2; channel++)
+    {
+        const queue = this.dac_buffers[channel], samples = new Float32Array(queue.length);
+        for(var i = 0; i < samples.length; i++) samples[i] = queue.data[(queue.start + i) & (queue.size - 1)];
+        state[38 + channel] = samples;
+    }
 
     return state;
 };
@@ -406,7 +420,18 @@ SB16.prototype.set_state = function(state)
 
     this.irq = state[34];
     this.irq_triggered = state[35];
-    //state[36];
+    this.pcm_credit = state[36] || 0;
+    this.pcm_active = state[37] === undefined ? this.dma_bytes_left > 0 : state[37];
+    this.pcm_clock = -1;
+    this.pcm_deadline = 0;
+    for(var channel = 0; channel < 2; channel++)
+    {
+        this.dac_buffers[channel].clear();
+        const samples = state[38 + channel];
+        if(samples) for(var i = 0; i < samples.length; i++) this.dac_buffers[channel].push(samples[i]);
+    }
+    this.bus.send("dac-reset");
+    this.bus.send("dac-tell-sampling-rate", this.sampling_rate);
 
     this.dma_buffer = this.dma_buffer_uint8.buffer;
     this.dma_buffer_int8 = new Int8Array(this.dma_buffer);
@@ -743,7 +768,9 @@ SB16.prototype.command_do = function()
     {
         handler = this.dsp_default_handler;
     }
+    this.timer(v86.microtick(), true);
     handler.call(this);
+    this.pcm_deadline = 0;
 
     // Reset Inputs.
     this.command = DSP_NO_COMMAND;
@@ -1723,6 +1750,8 @@ SB16.prototype.fm_update_waveforms = function()
 
 SB16.prototype.sampling_rate_change = function(rate)
 {
+    this.dac_send();
+    this.pcm_deadline = 0;
     this.sampling_rate = rate;
     this.bus.send("dac-tell-sampling-rate", rate);
 };
@@ -1774,19 +1803,23 @@ SB16.prototype.dma_on_unmask = function(channel)
         return;
     }
 
-    // (3) Configure amount of bytes left to transfer and tell speaker adapter
-    // to start requesting transfers
+    // (3) Start the device clock. Host playback never drives DMA transfers.
+    this.timer(v86.microtick(), true);
+    this.pcm_active = true;
+    this.pcm_clock = v86.microtick();
+    this.pcm_deadline = 0;
     this.dma_waiting_transfer = false;
     this.dma_bytes_left = this.dma_bytes_count;
     this.dma_paused = false;
     this.bus.send("dac-enable");
 };
 
-SB16.prototype.dma_transfer_next = function()
+/** @param {number=} bytes */
+SB16.prototype.dma_transfer_next = function(bytes)
 {
     dbg_log("dma transfering next block", LOG_SB16);
 
-    var size = Math.min(this.dma_bytes_left, this.dma_bytes_block);
+    var size = Math.min(this.dma_bytes_left, this.dma_bytes_block, bytes === undefined ? this.dma_bytes_block : bytes);
     var samples = Math.floor(size / this.bytes_per_sample);
 
     this.dma.do_write(this.dma_syncbuffer, 0, size, this.dma_channel, (error) =>
@@ -1838,20 +1871,52 @@ SB16.prototype.dma_to_dac = function(sample_count)
         }
     }
 
+};
+
+// Host playback may drain produced PCM, but never advances guest DMA or IRQs.
+SB16.prototype.dac_handle_request = function()
+{
     this.dac_send();
 };
 
-SB16.prototype.dac_handle_request = function()
+/**
+ * @param {number} now
+ * @param {boolean=} flush
+ */
+SB16.prototype.timer = function(now, flush)
 {
-    if(!this.dma_bytes_left || this.dma_paused)
+    if(!this.pcm_active)
     {
-        // No more data to transfer or is paused. Send whatever is in the buffers.
-        this.dac_send();
+        if(this.dac_buffers[0].length)
+        {
+            this.dac_send();
+            this.bus.send("dac-drain");
+        }
+        return 100;
     }
-    else
+    if(!flush && this.pcm_clock >= 0 && now >= this.pcm_clock && now + 1e-8 < this.pcm_deadline) return this.pcm_deadline - now;
+    if(this.pcm_clock < 0 || now < this.pcm_clock) this.pcm_clock = now;
+    this.pcm_credit += (now - this.pcm_clock) * this.sampling_rate / 1000;
+    this.pcm_clock = now;
+    const channels = this.get_channel_count(), frame_bytes = this.bytes_per_sample * channels;
+    const dma_active = this.dma_bytes_left && !this.dma_paused && !this.dma.channel_mask[this.dma_channel];
+    // Keep the existing DMA block granularity; only the device clock decides when it is due.
+    const quantum = dma_active ? Math.min(this.dma_bytes_left, this.dma_bytes_block) / frame_bytes : 512;
+    if(this.pcm_credit + 1e-8 >= (flush ? 1 : quantum))
     {
-        this.dma_transfer_next();
+        const frames = Math.min(Math.floor(this.pcm_credit + 1e-8), quantum);
+        this.pcm_credit -= frames;
+        if(dma_active) this.dma_transfer_next(frames * frame_bytes);
+        else for(var i = 0; i < frames; i++)
+        {
+            this.dac_buffers[0].push(0);
+            this.dac_buffers[1].push(0);
+        }
+        if(this.dac_buffers[0].length >= 512 || !this.dma_bytes_left || flush) this.dac_send();
     }
+    const delay = Math.max(0, (quantum - this.pcm_credit) * 1000 / this.sampling_rate);
+    this.pcm_deadline = now + delay;
+    return delay;
 };
 
 SB16.prototype.dac_send = function()

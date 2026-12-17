@@ -77,6 +77,9 @@ async function expect(emulator, command, expected, timeout_msec)
     }
 }
 
+// Wait for the prompt after MSCDEX. AUTOEXEC also echoes C:\> before SMARTDRV.
+const MSDOS622_PROMPT = [/MSCD001 unit 0$/, "", /^C:\\>$/];
+
 const CONFIG_MSDOS622_HD = {
     bios: { url: __dirname + "/../../bios/seabios.bin" },
     vga_bios: { url: __dirname + "/../../bios/vgabios.bin" },
@@ -100,7 +103,7 @@ const CONFIG_TINYCORE_CD = {
 await exec_test("floppy-insert-eject", CONFIG_MSDOS622_HD, 60, async emulator =>
 {
     console.log("Waiting for C:\\>");
-    await expect(emulator, "", ["C:\\>"], 10000);
+    await expect(emulator, "", MSDOS622_PROMPT, 10000);
 
     console.log("Reading A:");
     await expect(emulator, "dir A:\n", ["", "", "General failure reading drive A", "Abort, Retry, Fail?"], 5000);
@@ -122,7 +125,7 @@ await exec_test("floppy-insert-eject", CONFIG_MSDOS622_HD, 60, async emulator =>
 await exec_test("floppy-insert-fdb", CONFIG_MSDOS622_HD, 60, async emulator =>
 {
     console.log("Waiting for C:\\>");
-    await expect(emulator, "", ["C:\\>"], 10000);
+    await expect(emulator, "", MSDOS622_PROMPT, 10000);
 
     console.log("Inserting disk freedos722.img into drive fdb");
     await emulator.set_fdb({ url: __dirname + "/../../images/freedos722.img" });
@@ -179,7 +182,7 @@ await exec_test("floppy-tinycore-linux", CONFIG_TINYCORE_CD, 60, async emulator 
 await exec_test("floppy-state-snapshot", CONFIG_MSDOS622_HD, 60, async emulator =>
 {
     console.log("Waiting for C:\\>");
-    await expect(emulator, "", ["C:\\>"], 10000);
+    await expect(emulator, "", MSDOS622_PROMPT, 10000);
 
     console.log("Inserting disk freedos722.img into drive fda");
     await emulator.set_fda({ url: __dirname + "/../../images/freedos722.img" });

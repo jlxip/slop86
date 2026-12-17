@@ -75,7 +75,8 @@ pub union reg128 {
 
 pub const CHECK_MISSED_ENTRY_POINTS: bool = false;
 
-pub const INTERPRETER_ITERATION_LIMIT: u32 = 100_001;
+// Keep interpreted execution within the same device-poll budget as the JIT.
+pub const INTERPRETER_ITERATION_LIMIT: u32 = LOOP_COUNTER as u32;
 
 // How often, in milliseconds, to yield to the browser for rendering and running events
 pub const TIME_PER_FRAME: f64 = 1.0;
@@ -292,7 +293,8 @@ pub const CHECK_TLB_INVARIANTS: bool = false;
 
 pub const DEBUG: bool = cfg!(debug_assertions);
 
-pub const LOOP_COUNTER: i32 = 100_003;
+// Keep execution batches short to limit device-poll latency on slow instruction paths.
+pub const LOOP_COUNTER: i32 = 8_191;
 
 // should probably be kept in sync with APIC_TIMER_FREQ in apic.js
 pub const TSC_RATE: f64 = 1_000_000.0;

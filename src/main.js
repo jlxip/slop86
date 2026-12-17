@@ -38,6 +38,7 @@ v86.prototype.run = function()
     if(!this.running)
     {
         this.running = true;
+        if(this.cpu.devices.sb16) this.cpu.devices.sb16.pcm_clock = -1;
         this.bus.send("emulator-started");
     }
 

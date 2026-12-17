@@ -9,7 +9,7 @@ import { dump_file } from "../lib.js";
 // For Types Only
 import { BusConnector } from "../bus.js";
 
-/* global registerProcessor, sampleRate */
+/* global registerProcessor, sampleRate, currentTime */
 
 const DAC_QUEUE_RESERVE = 0.2;
 
@@ -523,284 +523,152 @@ function SpeakerWorkletDAC(bus, audio_context, mixer, suspended)
 
     function worklet()
     {
-        const RENDER_QUANTUM = 128;
-        const MINIMUM_BUFFER_SIZE = 2 * RENDER_QUANTUM;
-        const QUEUE_RESERVE = 1024;
-
+        const CAPACITY = 65536;
+        // Absorb host scheduling stalls without moving the guest DMA clock.
+        const TARGET_SECONDS = 0.2;
+        const MAX_SECONDS = 0.5;
         function sinc(x)
         {
             if(x === 0) return 1;
             x *= Math.PI;
             return Math.sin(x) / x;
         }
-
-        var EMPTY_BUFFER =
-        [
-            new Float32Array(MINIMUM_BUFFER_SIZE),
-            new Float32Array(MINIMUM_BUFFER_SIZE),
-        ];
-
-        /**
-         * @constructor
-         * @extends AudioWorkletProcessor
-         */
         function DACProcessor()
         {
             var self = Reflect.construct(AudioWorkletProcessor, [], DACProcessor);
-
-            // Params
-
             self.kernel_size = 3;
-
-            // States
-
-            // Buffers waiting for their turn to be consumed
-            self.queue_data = new Array(1024);
-            self.queue_start = 0;
-            self.queue_end = 0;
-            self.queue_length = 0;
-            self.queue_size = self.queue_data.length;
-            self.queued_samples = 0;
-
-            // Number of buffers received from the main thread
+            self.ring = [new Float32Array(CAPACITY), new Float32Array(CAPACITY)];
+            self.read_index = self.write_index = 0;
+            self.source_time = 0;
+            self.epochs = [];
+            self.input_sampling_rate = sampleRate;
             self.received_count = 0;
-
-            // Buffers being actively consumed
-            /** @type{Array<Float32Array>} */
-            self.source_buffer_previous = EMPTY_BUFFER;
-            /** @type{Array<Float32Array>} */
-            self.source_buffer_current = EMPTY_BUFFER;
-
-            // Ratio of alienland sample rate to homeland sample rate.
-            self.source_samples_per_destination = 1.0;
-
-            // Integer representing the position of the first destination sample
-            // for the current block, relative to source_buffer_current.
-            self.source_block_start = 0;
-
-            // Real number representing the position of the current destination
-            // sample relative to source_buffer_current, since source_block_start.
-            self.source_time = 0.0;
-
-            // Same as source_time but rounded down to an index.
-            self.source_offset = 0;
-
-            // Interface
-
-            self.port.onmessage = (event) =>
+            self.started = false;
+            self.draining = false;
+            self.stream_ended = false;
+            self.first_packet_time = 0;
+            self.port.onmessage = event =>
             {
                 switch(event.data.type)
                 {
                     case "queue":
-                        self.queue_push(event.data.value);
+                        self.queue_push(event.data.value, event.data.sampling_rate || self.input_sampling_rate);
                         break;
-                    case "sampling-rate":
-                        self.source_samples_per_destination = event.data.value / sampleRate;
-                        break;
+                    case "sampling-rate": self.input_sampling_rate = event.data.value; break;
+                    case "drain": self.draining = true; break;
+                    case "reset": self.reset(); break;
                 }
             };
-
             return self;
         }
-
         Reflect.setPrototypeOf(DACProcessor.prototype, AudioWorkletProcessor.prototype);
         Reflect.setPrototypeOf(DACProcessor, AudioWorkletProcessor);
-
-        DACProcessor.prototype["process"] =
-        DACProcessor.prototype.process = function(inputs, outputs, parameters)
+        DACProcessor.prototype.reset = function()
         {
-            for(var i = 0; i < outputs[0][0].length; i++)
-            {
-                // Lanczos resampling
-                var sum0 = 0;
-                var sum1 = 0;
-
-                var start = this.source_offset - this.kernel_size + 1;
-                var end = this.source_offset + this.kernel_size;
-
-                for(var j = start; j <= end; j++)
-                {
-                    var convolute_index = this.source_block_start + j;
-                    sum0 += this.get_sample(convolute_index, 0) * this.kernel(this.source_time - j);
-                    sum1 += this.get_sample(convolute_index, 1) * this.kernel(this.source_time - j);
-                }
-
-                if(isNaN(sum0) || isNaN(sum1))
-                {
-                    // NaN values cause entire audio graph to cease functioning.
-                    sum0 = sum1 = 0;
-                    this.dbg_log("ERROR: NaN values! Ignoring for now.");
-                }
-
-                outputs[0][0][i] = sum0;
-                outputs[0][1][i] = sum1;
-
-                this.source_time += this.source_samples_per_destination;
-                this.source_offset = Math.floor(this.source_time);
-            }
-
-            // +2 to safeguard against rounding variations
-            var samples_needed_per_block = this.source_offset;
-            samples_needed_per_block += this.kernel_size + 2;
-
-            this.source_time -= this.source_offset;
-            this.source_block_start += this.source_offset;
-            this.source_offset = 0;
-
-            // Note: This needs to be done after source_block_start is updated.
-            this.ensure_enough_data(samples_needed_per_block);
-
-            return true;
+            this.read_index = this.write_index = 0;
+            this.source_time = 0;
+            this.epochs.length = 0;
+            this.started = this.draining = false;
+            this.stream_ended = true;
         };
-
-        DACProcessor.prototype.kernel = function(x)
+        DACProcessor.prototype.queued_time = function()
         {
-            return sinc(x) * sinc(x / this.kernel_size);
+            var seconds = 0;
+            for(const epoch of this.epochs)
+            {
+                seconds += Math.max(0, epoch.end - Math.max(this.read_index, epoch.start)) / epoch.rate;
+            }
+            return seconds;
         };
-
-        DACProcessor.prototype.get_sample = function(index, channel)
-        {
-            if(index < 0)
-            {
-                // -ve index represents previous buffer
-                //          <-------|
-                // [Previous buffer][Current buffer]
-                index += this.source_buffer_previous[0].length;
-                return this.source_buffer_previous[channel][index];
-            }
-            else
-            {
-                return this.source_buffer_current[channel][index];
-            }
-        };
-
-        DACProcessor.prototype.ensure_enough_data = function(needed)
-        {
-            var current_length = this.source_buffer_current[0].length;
-            var remaining = current_length - this.source_block_start;
-
-            if(remaining < needed)
-            {
-                this.prepare_next_buffer();
-                this.source_block_start -= current_length;
-            }
-        };
-
-        DACProcessor.prototype.prepare_next_buffer = function()
-        {
-            if(this.queued_samples < MINIMUM_BUFFER_SIZE && this.queue_length)
-            {
-                this.dbg_log("Not enough samples - should not happen during midway of playback");
-            }
-
-            this.source_buffer_previous = this.source_buffer_current;
-            this.source_buffer_current = this.queue_shift();
-
-            var sample_count = this.source_buffer_current[0].length;
-
-            if(sample_count < MINIMUM_BUFFER_SIZE)
-            {
-                // Unfortunately, this single buffer is too small :(
-
-                var queue_pos = this.queue_start;
-                var buffer_count = 0;
-
-                // Figure out how many small buffers to combine.
-                while(sample_count < MINIMUM_BUFFER_SIZE && buffer_count < this.queue_length)
-                {
-                    sample_count += this.queue_data[queue_pos][0].length;
-
-                    queue_pos = queue_pos + 1 & this.queue_size - 1;
-                    buffer_count++;
-                }
-
-                // Note: if not enough buffers, this will be end-padded with zeros:
-                var new_big_buffer_size = Math.max(sample_count, MINIMUM_BUFFER_SIZE);
-                var new_big_buffer =
-                [
-                    new Float32Array(new_big_buffer_size),
-                    new Float32Array(new_big_buffer_size),
-                ];
-
-                // Copy the first, already-shifted, small buffer into the new buffer.
-                new_big_buffer[0].set(this.source_buffer_current[0]);
-                new_big_buffer[1].set(this.source_buffer_current[1]);
-                var new_big_buffer_pos = this.source_buffer_current[0].length;
-
-                // Copy the rest.
-                for(var i = 0; i < buffer_count; i++)
-                {
-                    var small_buffer = this.queue_shift();
-                    new_big_buffer[0].set(small_buffer[0], new_big_buffer_pos);
-                    new_big_buffer[1].set(small_buffer[1], new_big_buffer_pos);
-                    new_big_buffer_pos += small_buffer[0].length;
-                }
-
-                // Pretend that everything's just fine.
-                this.source_buffer_current = new_big_buffer;
-            }
-
-            this.pump();
-        };
-
-        DACProcessor.prototype.pump = function()
-        {
-            if(this.queued_samples / this.source_samples_per_destination < QUEUE_RESERVE)
-            {
-                this.port.postMessage(
-                {
-                    type: "pump",
-                    value: this.received_count,
-                });
-            }
-        };
-
-        DACProcessor.prototype.queue_push = function(item)
+        DACProcessor.prototype.queue_push = function(item, rate)
         {
             this.received_count++;
-
-            if(this.queue_length < this.queue_size)
+            if(!item[0].length) return;
+            if(!this.epochs.length) this.first_packet_time = currentTime;
+            this.draining = this.stream_ended = false;
+            // Bound retained PCM even while autoplay prevents rendering.
+            var first = Math.max(0, item[0].length - (CAPACITY - 8));
+            this.write_index += first;
+            this.read_index = Math.max(this.read_index, this.write_index + item[0].length - first - (CAPACITY - 8));
+            while(this.epochs.length && this.epochs[0].end <= this.read_index) this.epochs.shift();
+            var epoch = this.epochs[this.epochs.length - 1];
+            if(!epoch || epoch.rate !== rate)
             {
-                this.queue_data[this.queue_end] = item;
-                this.queue_end = this.queue_end + 1 & this.queue_size - 1;
-                this.queue_length++;
-
-                this.queued_samples += item[0].length;
-
-                this.pump();
+                epoch = { start: this.write_index, end: this.write_index, rate };
+                this.epochs.push(epoch);
             }
-        };
-
-        DACProcessor.prototype.queue_shift = function()
-        {
-            if(!this.queue_length)
+            for(var i = first; i < item[0].length; i++)
             {
-                return EMPTY_BUFFER;
+                const at = this.write_index++ & (CAPACITY - 1);
+                this.ring[0][at] = item[0][i];
+                this.ring[1][at] = item[1][i];
             }
-
-            var item = this.queue_data[this.queue_start];
-
-            this.queue_data[this.queue_start] = null;
-            this.queue_start = this.queue_start + 1 & this.queue_size - 1;
-            this.queue_length--;
-
-            this.queued_samples -= item[0].length;
-
-            return item;
-        };
-
-        DACProcessor.prototype.dbg_log = function(message)
-        {
-            if(DEBUG)
+            epoch.end = this.write_index;
+            var discard = this.queued_time() - TARGET_SECONDS;
+            if(discard > MAX_SECONDS - TARGET_SECONDS)
             {
-                this.port.postMessage(
+                while(discard > 0 && this.epochs.length)
                 {
-                    type: "debug-log",
-                    value: message,
-                });
+                    epoch = this.epochs[0];
+                    const count = Math.min(epoch.end - Math.max(this.read_index, epoch.start), Math.ceil(discard * epoch.rate));
+                    this.read_index = Math.max(this.read_index, epoch.start) + count;
+                    discard -= count / epoch.rate;
+                    epoch.start = this.read_index;
+                    if(this.read_index >= epoch.end) this.epochs.shift();
+                }
+                this.source_time = 0;
+                this.started = false;
             }
         };
-
+        DACProcessor.prototype.get_sample = function(index, channel)
+        {
+            const epoch = this.epochs[0];
+            return index >= epoch.start && index < epoch.end ? this.ring[channel][index & (CAPACITY - 1)] : 0;
+        };
+        DACProcessor.prototype.kernel = function(x) { return sinc(x) * sinc(x / this.kernel_size); };
+        DACProcessor.prototype["process"] = DACProcessor.prototype.process = function(inputs, outputs)
+        {
+            const left = outputs[0][0], right = outputs[0][1];
+            left.fill(0); right.fill(0);
+            if(!this.started)
+            {
+                if(!this.epochs.length || !this.draining && this.queued_time() < TARGET_SECONDS && currentTime - this.first_packet_time < TARGET_SECONDS) return true;
+                this.started = true;
+            }
+            for(var i = 0; i < left.length; i++)
+            {
+                var epoch = this.epochs[0];
+                while(epoch && this.read_index >= epoch.end + (this.draining && this.epochs.length === 1 ? this.kernel_size - 1 : 0))
+                {
+                    if(!this.draining && this.epochs.length === 1) return true;
+                    this.epochs.shift();
+                    epoch = this.epochs[0];
+                    this.read_index = epoch ? epoch.start : this.write_index;
+                    this.source_time = 0;
+                }
+                if(!epoch)
+                {
+                    this.started = false;
+                    this.stream_ended = this.draining;
+                    return true;
+                }
+                // Wait only for genuinely absent PCM; never commit a future block of zeros.
+                if(!this.draining && this.epochs.length === 1 && this.read_index + this.kernel_size >= epoch.end) return true;
+                var sum0 = 0, sum1 = 0;
+                for(var j = -this.kernel_size + 1; j <= this.kernel_size; j++)
+                {
+                    const index = this.read_index + j, weight = this.kernel(this.source_time - j);
+                    sum0 += this.get_sample(index, 0) * weight;
+                    sum1 += this.get_sample(index, 1) * weight;
+                }
+                left[i] = sum0; right[i] = sum1;
+                this.source_time += epoch.rate / sampleRate;
+                const advance = Math.floor(this.source_time);
+                this.read_index += advance;
+                this.source_time -= advance;
+            }
+            return true;
+        };
         registerProcessor("dac-processor", DACProcessor);
     }
 
@@ -851,9 +719,6 @@ function SpeakerWorkletDAC(bus, audio_context, mixer, suspended)
         {
             switch(event.data.type)
             {
-                case "pump":
-                    this.pump(event.data.value);
-                    break;
                 case "debug-log":
                     dbg_log("SpeakerWorkletDAC - Worklet: " + event.data.value);
                     break;
@@ -902,6 +767,15 @@ function SpeakerWorkletDAC(bus, audio_context, mixer, suspended)
         });
     }, this);
 
+    bus.register("dac-drain", function()
+    {
+        this.node_processor && this.node_processor.port.postMessage({ type: "drain" });
+    }, this);
+    bus.register("dac-reset", function()
+    {
+        this.node_processor && this.node_processor.port.postMessage({ type: "reset" });
+    }, this);
+
     if(DEBUG)
     {
         this.debugger = new SpeakerDACDebugger(this.audio_context, this.node_output);
@@ -924,29 +798,11 @@ SpeakerWorkletDAC.prototype.queue = function(data)
     {
         type: "queue",
         value: data,
+        sampling_rate: this.sampling_rate,
     }, [data[0].buffer, data[1].buffer]);
     this.sent_count++;
 };
 
-/**
- * @param {number} received_count
- */
-SpeakerWorkletDAC.prototype.pump = function(received_count)
-{
-    if(!this.enabled)
-    {
-        return;
-    }
-    if(received_count !== this.sent_count)
-    {
-        // The worklet asked before it saw the data already sent. It keeps
-        // asking while starved, so after the main thread is blocked many
-        // requests are pending; serving each would advance the DMA past
-        // what the guest has had time to refill.
-        return;
-    }
-    this.bus.send("dac-request-data");
-};
 
 /**
  * @constructor

@@ -377,7 +377,16 @@ cpu-feature-state-test: build/v86-debug.wasm
 x87-stack-jit-test: build/v86-debug.wasm
 	node tests/api/x87-stack-jit.js
 
-api-tests: build/v86-debug.wasm worker-url-test disk-adapter-test stop-test trap-flag-test cpu-feature-state-test x87-stack-jit-test
+.PHONY: jit-recompile-test
+jit-recompile-test: build/v86-debug.wasm
+	node tests/api/jit-recompile.js
+
+.PHONY: cpu-timer-quantum-test
+cpu-timer-quantum-test: build/v86-debug.wasm build/libv86.mjs build/v86.wasm
+	TEST_RELEASE_BUILD=0 node tests/api/cpu-timer-quantum.js
+	TEST_RELEASE_BUILD=1 node tests/api/cpu-timer-quantum.js
+
+api-tests: build/v86-debug.wasm worker-url-test disk-adapter-test stop-test trap-flag-test cpu-feature-state-test x87-stack-jit-test jit-recompile-test
 	node tests/api/apic-mmio.js
 	node tests/api/acpi-shutdown.js
 	./tests/api/clean-shutdown.js
@@ -387,6 +396,9 @@ api-tests: build/v86-debug.wasm worker-url-test disk-adapter-test stop-test trap
 	./tests/api/floppy-read-id.js
 	./tests/api/dma-address.js
 	./tests/api/pit-clock.js
+	node tests/api/cpu-timer-quantum.js
+	node tests/api/sb16-clock.js
+	node tests/api/speaker-queue.js
 	./tests/api/ps2-keyboard.js
 	node tests/api/vmware-mouse.js
 	./tests/api/pam.js

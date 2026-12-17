@@ -431,6 +431,7 @@ fn jit_find_basic_blocks(
     ctx: &mut JitState,
     entry_points: HashSet<i32>,
     cpu: CpuContext,
+    max_pages: u32,
 ) -> Vec<BasicBlock> {
     fn follow_jump(
         virt_target: i32,
@@ -512,9 +513,6 @@ fn jit_find_basic_blocks(
     let mut basic_blocks: BTreeMap<u32, BasicBlock> = BTreeMap::new();
     let mut pages: HashSet<Page> = HashSet::new();
     let mut page_blacklist = HashSet::new();
-
-    // 16-bit doesn't work correctly, most likely due to instruction pointer wrap-around
-    let max_pages = if cpu.state_flags.is_32() { unsafe { MAX_PAGES } } else { 1 };
 
     for virt_addr in entry_points {
         let ok = follow_jump(
@@ -873,7 +871,16 @@ fn jit_analyze_and_generate(
         .iter()
         .map(|e| virt_page.to_address() as i32 | *e as i32)
         .collect();
-    let basic_blocks = jit_find_basic_blocks(ctx, entry_points, cpu.clone());
+    // Recompile only the page that got hot. Following its outgoing jumps again
+    // can replace working code on neighbouring pages and reset their hotness.
+    // Keep 16-bit code on one page because the instruction pointer can wrap.
+    let max_pages = if state_flags.is_32() && !ctx.pages.contains_key(&page) {
+        unsafe { MAX_PAGES }
+    }
+    else {
+        1
+    };
+    let basic_blocks = jit_find_basic_blocks(ctx, entry_points, cpu.clone(), max_pages);
 
     let mut pages = HashSet::new();
 

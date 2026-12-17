@@ -8,6 +8,8 @@ var process = { hrtime: function() {} };
 var registerProcessor = function(name, processor) {};
 
 const sampleRate = 0;
+// eslint-disable-next-line id-match
+const currentTime = 0;
 
 var WabtModule = {
     readWasm: function(buf, opt) {},

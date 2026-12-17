@@ -333,7 +333,10 @@ pub fn pic_acknowledge_irq() -> Option<u8> {
 fn acknowledge_irq_slave(pic: &mut Pic) -> Option<u8> {
     let irq = match pic.slave.get_irq() {
         Some(i) => i,
-        None => return None,
+        // The master has already acknowledged the cascade. If the slave has
+        // no eligible request, deliver its spurious IRQ7 without setting its
+        // ISR. The guest still needs to send EOI to the master.
+        None => return Some(pic.slave.irq_map | 7),
     };
 
     if pic.slave.irr == 0 {
@@ -400,3 +403,118 @@ pub fn port4D0_read() -> u32 { get_pic().master.elcr as u32 }
 pub fn port4D1_read() -> u32 { get_pic().slave.elcr as u32 }
 pub fn port4D0_write(v: u8) { get_pic().master.elcr = v }
 pub fn port4D1_write(v: u8) { get_pic().slave.elcr = v }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    fn init(aeoi: bool) -> std::sync::MutexGuard<'static, ()> {
+        let serial = SERIAL.lock().unwrap();
+        port20_write(0x11);
+        port21_write(0x30);
+        port21_write(4);
+        port21_write(if aeoi { 3 } else { 1 });
+        portA0_write(0x11);
+        portA1_write(0x38);
+        portA1_write(2);
+        portA1_write(1);
+        port21_write(!0x37u8);
+        portA1_write(!0xD5u8);
+        port4D0_write(0);
+        port4D1_write(0x0C);
+        serial
+    }
+    fn state() -> [u32; 4] {
+        port20_write(0x0B);
+        portA0_write(0x0B);
+        let m = port20_read();
+        let s = portA0_read();
+        port20_write(0x0A);
+        portA0_write(0x0A);
+        [m, s, port20_read(), portA0_read()]
+    }
+    #[test]
+    fn withdrawn_level_request_delivers_spurious_slave_vector() {
+        let _serial = init(false);
+        set_irq(10);
+        clear_irq(10);
+        assert_eq!(state(), [0, 0, 4, 0]);
+        let vector = pic_acknowledge_irq();
+        println!(
+            "withdrawn IRQ10: vector={:?}, masterISR/slaveISR/masterIRR/slaveIRR={:?}",
+            vector,
+            state()
+        );
+        assert_eq!(vector, Some(0x3F));
+        assert_eq!(state(), [4, 0, 0, 0]);
+    }
+    #[test]
+    fn mask_change_before_slave_ack_delivers_spurious_vector() {
+        let _serial = init(false);
+        set_irq(10);
+        portA1_write(0xFF);
+        assert_eq!(pic_acknowledge_irq(), Some(0x3F));
+        assert_eq!(state(), [4, 0, 0, 4]);
+    }
+    #[test]
+    fn normal_cascade_delivers_irq10_and_requires_both_eois() {
+        let _serial = init(false);
+        set_irq(10);
+        assert_eq!(pic_acknowledge_irq(), Some(0x3A));
+        assert_eq!(state(), [4, 4, 0, 4]);
+        clear_irq(10);
+        portA0_write(0x62);
+        assert_eq!(state(), [4, 0, 0, 0]);
+        port20_write(0x62);
+        assert_eq!(state(), [0, 0, 0, 0]);
+    }
+    #[test]
+    fn edge_request_remains_latched_after_lowering() {
+        let _serial = init(false);
+        port4D1_write(0);
+        set_irq(10);
+        clear_irq(10);
+        assert_eq!(pic_acknowledge_irq(), Some(0x3A));
+        assert_eq!(state(), [4, 4, 0, 0]);
+    }
+    #[test]
+    fn pending_uart_is_blocked_until_master_eoi_after_spurious() {
+        let _serial = init(false);
+        set_irq(10);
+        clear_irq(10);
+        let v = pic_acknowledge_irq();
+        set_irq(4);
+        assert_eq!(pic_acknowledge_irq(), None);
+        assert_eq!(state(), [4, 0, 16, 0]);
+        assert_eq!(v, Some(0x3F));
+        port20_write(0x62);
+        assert_eq!(pic_acknowledge_irq(), Some(0x34));
+        assert_eq!(state(), [16, 0, 0, 0]);
+    }
+    #[test]
+    fn master_auto_eoi_preserved_for_spurious() {
+        let _serial = init(true);
+        set_irq(10);
+        clear_irq(10);
+        assert_eq!(pic_acknowledge_irq(), Some(0x3F));
+        assert_eq!(state(), [0, 0, 0, 0]);
+        set_irq(4);
+        assert_eq!(pic_acknowledge_irq(), Some(0x34));
+        assert_eq!(state(), [0, 0, 0, 0]);
+    }
+    #[test]
+    fn remaining_eligible_slave_request_is_not_spurious() {
+        let _serial = init(false);
+        set_irq(10);
+        set_irq(12);
+        clear_irq(10);
+        assert_eq!(pic_acknowledge_irq(), Some(0x3C));
+        assert_eq!(state(), [4, 16, 0, 0]);
+    }
+    #[test]
+    fn no_master_request_has_no_vector_or_in_service_change() {
+        let _serial = init(false);
+        assert_eq!(pic_acknowledge_irq(), None);
+        assert_eq!(state(), [0, 0, 0, 0]);
+    }
+}

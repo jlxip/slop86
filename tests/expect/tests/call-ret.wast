@@ -61,7 +61,7 @@
           (br_if $B0
             (i32.ge_u
               (get_local $l8)
-              (i32.const 100003)))
+              (i32.const 8191)))
           (block $B3
             (block $B4
               (block $B5

@@ -37,6 +37,8 @@ const vm = new V86(
 await new Promise(r => vm.add_listener("emulator-ready", r));
 const cpu = vm.v86.cpu;
 const softfloat_flags = cpu.wm.exports.softfloat_exception_flags_ptr();
+// These addresses belong to the emulator, before the guest RAM allocation.
+const engine_bytes = () => new Uint8Array(cpu.wasm_memory.buffer);
 let passed = 0,
     compilations = 0,
     fault;
@@ -155,7 +157,7 @@ try
         cpu.fpu_status_word[0] = (0x4525 ^ (mask << 1)) & 65535;
         cpu.wm.exports.set_control_word(0x7F | ([0, 2, 3][seed % 3] << 8) | ((seed % 4) << 10));
         cpu.mem8.fill(0xCC, 0x2FF0, 0x3020);
-        cpu.mem8[softfloat_flags] = 0x1F;
+        engine_bytes()[softfloat_flags] = 0x1F;
     };
     const capture = () => (
     {
@@ -163,7 +165,7 @@ try
         top: cpu.fpu_stack_ptr[0],
         empty: cpu.fpu_stack_empty[0],
         status: cpu.fpu_status_word[0],
-        softfloat_flags: cpu.mem8[softfloat_flags],
+        softfloat_flags: engine_bytes()[softfloat_flags],
         dest: Array.from(cpu.mem8.subarray(0x2FF0, 0x3020)),
         fault
     });
@@ -226,14 +228,14 @@ try
                 // The normal fast path must retain all scratch bytes written by
                 // the reference helper, including any ABI padding behaviour.
                 setup(3, 0xFF, seed);
-                cpu.mem8.fill(0xA5, 1136, 1152);
+                engine_bytes().fill(0xA5, 1136, 1152);
                 cpu.wm.exports.f32_to_f80_jit(1136, bits);
-                const expected_scratch = Array.from(cpu.mem8.subarray(1136, 1152));
+                const expected_scratch = Array.from(engine_bytes().subarray(1136, 1152));
                 setup(3, 0xFF, seed);
-                cpu.mem8.fill(0xA5, 1136, 1152);
+                engine_bytes().fill(0xA5, 1136, 1152);
                 cpu.write32(0x3000, bits);
                 run(m32, false);
-                assert.deepEqual(Array.from(cpu.mem8.subarray(1136, 1152)), expected_scratch, "normal f32 scratch preserves helper ABI");
+                assert.deepEqual(Array.from(engine_bytes().subarray(1136, 1152)), expected_scratch, "normal f32 scratch preserves helper ABI");
             }
     console.log("PASS all normal f32 exponents, signs, fraction boundaries, flags and scratch:", passed);
     const significands = [0x8000000000000000n, 0x8000010000000000n, 0xBFFFFF0000000000n, 0xFFFFFF0000000000n, 0x8000000000000001n, 0xFFFFFFFFFFFFFFFFn];
@@ -389,7 +391,7 @@ try
                             {
                                 set_f80(3, a, exp);
                                 set_f80(4, b, sign | Math.max(1, exp - distance));
-                                cpu.mem8[softfloat_flags] = distance & 31;
+                                engine_bytes()[softfloat_flags] = distance & 31;
                             });
     for(let i = 0; i < 8192; i++)
     {
@@ -402,7 +404,7 @@ try
         {
             set_f80(top, a, ea | (i & 1 ? 0x8000 : 0));
             set_f80((top + reg) & 7, b, eb | (i & 2 ? 0x8000 : 0));
-            cpu.mem8[softfloat_flags] = i & 31;
+            engine_bytes()[softfloat_flags] = i & 31;
         });
     }
     for(const mode of [4, 0])
