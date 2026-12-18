@@ -114,7 +114,8 @@ async function test_parallel_port(lpt, enable_lpt2)
         emulator.bus.send(event_prefix + "-status-input", STATUS_IDLE);
 
         console.log("Waiting for C:\\>");
-        await expect(emulator, "", ["C:\\>"], 10000);
+        // Wait for the prompt after MSCDEX. AUTOEXEC also echoes C:\> before SMARTDRV.
+        await expect(emulator, "", [/MSCD001 unit 0$/, "", /^C:\\>$/], 10000);
 
         console.log("Printing to " + dos_device);
         await expect(emulator, "echo " + expected_text + ">" + dos_device + "\n", ["", "C:\\>"], 5000);
